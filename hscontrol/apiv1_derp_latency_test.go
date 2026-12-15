@@ -41,6 +41,8 @@ func TestAPIV1DERPLatency(t *testing.T) {
 	report := tailcfg.MapRequest{
 		Version: tailcfg.CurrentCapabilityVersion, NodeKey: node.NodeKey, DiscoKey: node.DiscoKey, OmitPeers: true,
 		Hostinfo: &tailcfg.Hostinfo{Hostname: node.Hostname, NetInfo: &tailcfg.NetInfo{
+			WorkingUDP: "true", WorkingIPv6: "false", MappingVariesByDestIP: "false",
+			UPnP: "false", PCP: "true", PMP: "false", FirewallMode: "private-mode",
 			PreferredDERP: 2, DERPLatency: map[string]float64{"1-v4": 0.01, "2-v6": 0.08},
 		}},
 	}
@@ -69,6 +71,7 @@ func TestAPIV1DERPLatency(t *testing.T) {
 	var body struct {
 		PeerPing bool
 		Nodes    []struct {
+			NetInfo    map[string]bool
 			NodeKey    string
 			HomeDERP   int
 			Latency    map[string]float64
@@ -82,8 +85,20 @@ func TestAPIV1DERPLatency(t *testing.T) {
 	row := body.Nodes[0]
 	require.Equal(t, node.NodeKey.String(), row.NodeKey)
 	require.Equal(t, 2, row.HomeDERP)
+	require.Equal(t, map[string]bool{
+		"WorkingUDP": true, "WorkingIPv6": false, "MappingVariesByDestIP": false,
+		"UPnP": false, "PCP": true, "PMP": false,
+	}, row.NetInfo)
+	require.NotContains(t, resp.Body.String(), "private-mode")
 	require.Equal(t, report.Hostinfo.NetInfo.DERPLatency, row.Latency)
 	require.False(t, row.ReceivedAt.IsZero())
+	// Connectivity-only reports may omit any check. Missing and false differ.
+	report.Hostinfo.NetInfo = &tailcfg.NetInfo{WorkingUDP: "false", PreferredDERP: 1}
+	require.Equal(t, http.StatusOK, pollMapRequest(t, ns, "", report).Code)
+	body.Nodes = nil
+	require.NoError(t, json.Unmarshal(get(secret).Body.Bytes(), &body))
+	require.Len(t, body.Nodes, 1)
+	require.Equal(t, map[string]bool{"WorkingUDP": false}, body.Nodes[0].NetInfo)
 	require.Len(t, body.Regions, 2)
 	require.Equal(t, 1, body.Regions[0].ID)
 	require.Equal(t, 1, body.Regions[0].Servers)

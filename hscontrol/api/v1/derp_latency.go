@@ -11,13 +11,34 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"tailscale.com/tailcfg"
+	"tailscale.com/types/opt"
 )
 
 func init() {
 	registrations = append(registrations, registerDERPLatency)
 }
 
+// Only expose connectivity checks on the authenticated management API.
+// An absent result means the client did not report a boolean for that check.
+type connectivity struct {
+	MappingVariesByDestIP *bool `json:"MappingVariesByDestIP,omitempty"`
+	WorkingIPv6           *bool `json:"WorkingIPv6,omitempty"`
+	WorkingUDP            *bool `json:"WorkingUDP,omitempty"`
+	UPnP                  *bool `json:"UPnP,omitempty"`
+	PCP                   *bool `json:"PCP,omitempty"`
+	PMP                   *bool `json:"PMP,omitempty"`
+}
+
+func reportedBool(b opt.Bool) *bool {
+	v, ok := b.Get()
+	if !ok {
+		return nil
+	}
+	return &v
+}
+
 type derpLatencyNode struct {
+	NetInfo    *connectivity        `json:"netInfo,omitempty"`
 	Location   *mapLocation         `json:"location,omitempty"`
 	NodeKey    string               `json:"nodeKey"`
 	HomeDERP   tailcfg.DERPRegionID `json:"homeDerp"`
@@ -50,7 +71,7 @@ func registerDERPLatency(api huma.API, b Backend) {
 		OperationID: "listDERPLatency",
 		Method:      http.MethodGet,
 		Path:        "/api/v1/derp-latency",
-		Summary:     "List reported DERP latency and home regions",
+		Summary:     "List reported connectivity, DERP latency and home regions",
 		Tags:        []string{"Nodes"},
 		Security:    bearerAuth,
 	}, func(ctx context.Context, _ *struct{}) (*derpLatencyOutput, error) {
@@ -62,7 +83,16 @@ func registerDERPLatency(api huma.API, b Backend) {
 		for _, node := range nodes.All() {
 			entry := derpLatencyNode{NodeKey: node.NodeKey().String(), Location: geo.device(node.Hostinfo(), node.Endpoints())}
 			if hi := node.Hostinfo(); hi.Valid() && hi.NetInfo().Valid() {
-				if home := hi.NetInfo().PreferredDERP(); home.IsValid() {
+				ni := hi.NetInfo()
+				entry.NetInfo = &connectivity{
+					MappingVariesByDestIP: reportedBool(ni.MappingVariesByDestIP()),
+					WorkingIPv6:           reportedBool(ni.WorkingIPv6()),
+					WorkingUDP:            reportedBool(ni.WorkingUDP()),
+					UPnP:                  reportedBool(ni.UPnP()),
+					PCP:                   reportedBool(ni.PCP()),
+					PMP:                   reportedBool(ni.PMP()),
+				}
+				if home := ni.PreferredDERP(); home.IsValid() {
 					entry.HomeDERP = home
 				}
 			}
