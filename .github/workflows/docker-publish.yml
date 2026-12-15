@@ -50,8 +50,14 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/image"
           for arch in amd64 arm64; do
+            binary="$RUNNER_TEMP/image/headscale-$arch"
             GOARCH="$arch" go build -mod=readonly -trimpath -buildvcs=true \
-              -o "$RUNNER_TEMP/image/headscale-$arch" ./cmd/headscale
+              -o "$binary" ./cmd/headscale
+            actual=$(go version -m "$binary" | awk '$1 == "build" && $2 ~ /^GOARCH=/ {print $2}')
+            if [[ "$actual" != "GOARCH=$arch" ]]; then
+              echo "::error::headscale-$arch 架构不匹配，检测到 $actual"
+              exit 1
+            fi
           done
           bash tools/release-check.sh "$RUNNER_TEMP/image/headscale-amd64" "$RUNNER_TEMP/image/headscale-arm64"
           # Only execute the native binary on the runner.
@@ -66,7 +72,7 @@ jobs:
           username: ${{ secrets.DOCKER_REGISTRY_USERNAME }}
           password: ${{ secrets.DOCKER_REGISTRY_TOKEN }}
 
-      - name: 构建并推送 Headscale 生产镜像
+      - name: 构建并推送 headscale 生产镜像
         uses: docker/build-push-action@v7.4.0
         with:
           context: ${{ runner.temp }}/image
