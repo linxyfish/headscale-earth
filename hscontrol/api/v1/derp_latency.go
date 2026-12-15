@@ -1,0 +1,87 @@
+// TODO(0.33): remove with /api/v1.
+
+package apiv1
+
+import (
+	"cmp"
+	"context"
+	"net/http"
+	"slices"
+	"time"
+
+	"github.com/danielgtaylor/huma/v2"
+	"tailscale.com/tailcfg"
+)
+
+func init() {
+	registrations = append(registrations, registerDERPLatency)
+}
+
+type derpLatencyNode struct {
+	NodeKey    string               `json:"nodeKey"`
+	HomeDERP   tailcfg.DERPRegionID `json:"homeDerp"`
+	Latency    map[string]float64   `json:"latency,omitempty" doc:"Round-trip time in seconds by region and address family, e.g. 1-v4."`
+	ReceivedAt *time.Time           `json:"receivedAt,omitempty" doc:"Server receipt time of the last nonempty report."`
+}
+
+type derpLatencyRegion struct {
+	ID        tailcfg.DERPRegionID `json:"id"`
+	Code      string               `json:"code"`
+	Name      string               `json:"name"`
+	Latitude  float64              `json:"latitude"`
+	Longitude float64              `json:"longitude"`
+	Servers   int                  `json:"servers"`
+	NoMeasure bool                 `json:"noMeasure"`
+}
+
+type derpLatencyOutput struct {
+	CacheControl string `header:"Cache-Control"`
+	Body         struct {
+		Nodes   []derpLatencyNode   `json:"nodes" nullable:"false"`
+		Regions []derpLatencyRegion `json:"regions" nullable:"false"`
+	}
+}
+
+func registerDERPLatency(api huma.API, b Backend) {
+	huma.Register(api, huma.Operation{
+		OperationID: "listDERPLatency",
+		Method:      http.MethodGet,
+		Path:        "/api/v1/derp-latency",
+		Summary:     "List reported DERP latency and home regions",
+		Tags:        []string{"Nodes"},
+		Security:    bearerAuth,
+	}, func(_ context.Context, _ *struct{}) (*derpLatencyOutput, error) {
+		out := &derpLatencyOutput{CacheControl: "no-store"}
+		nodes := b.State.NodeSnapshot().ListNodes()
+		out.Body.Nodes = make([]derpLatencyNode, 0, nodes.Len())
+		for _, node := range nodes.All() {
+			entry := derpLatencyNode{NodeKey: node.NodeKey().String()}
+			if hi := node.Hostinfo(); hi.Valid() && hi.NetInfo().Valid() {
+				if home := hi.NetInfo().PreferredDERP(); home.IsValid() {
+					entry.HomeDERP = home
+				}
+			}
+			if samples, received := b.State.DERPLatency(node); len(samples) != 0 {
+				entry.Latency = samples
+				entry.ReceivedAt = &received
+			}
+			out.Body.Nodes = append(out.Body.Nodes, entry)
+		}
+
+		out.Body.Regions = []derpLatencyRegion{}
+		if dm := b.State.DERPMap(); dm.Valid() {
+			for id, region := range dm.Regions().All() {
+				if !region.Valid() || !id.IsValid() {
+					continue
+				}
+				out.Body.Regions = append(out.Body.Regions, derpLatencyRegion{
+					ID: id, Code: region.RegionCode(), Name: region.RegionName(),
+					Latitude: region.Latitude(), Longitude: region.Longitude(),
+					Servers: region.Nodes().Len(), NoMeasure: region.NoMeasureNoHome(),
+				})
+			}
+			slices.SortFunc(out.Body.Regions, func(a, b derpLatencyRegion) int { return cmp.Compare(a.ID, b.ID) })
+		}
+		return out, nil
+	})
+}
