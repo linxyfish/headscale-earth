@@ -525,6 +525,17 @@ func TestLoadDERPMapFromPathNeedsARegularFile(t *testing.T) {
 	}
 }
 
+func TestLoadDERPMapFromURLRejectsEmptySuccess(t *testing.T) {
+	for _, body := range []string{`{}`, `null`, `{"error":"try later"}`, `{"Regions":{}}`} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(body)) }))
+		addr, err := url.Parse(srv.URL)
+		require.NoError(t, err)
+		_, err = loadDERPMapFromURL(t.Context(), *addr)
+		srv.Close()
+		require.ErrorIs(t, err, errEmptyDERPMapFile)
+	}
+}
+
 // TestLoadDERPMapFromURLValidates pins that a fetched map meets the region
 // rules a derp.paths file does.
 func TestLoadDERPMapFromURLValidates(t *testing.T) {

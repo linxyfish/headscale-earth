@@ -55,6 +55,10 @@ func TestMapRequestOwnsRequestData(t *testing.T) {
 
 	stored, ok := s.GetNodeByID(nodeID)
 	require.True(t, ok)
+	// The detached sample must also survive later mutation by the caller.
+	samples, _ := s.DERPLatency(stored)
+	require.Equal(t, original.NetInfo.DERPLatency, samples)
+	original.NetInfo.DERPLatency = nil
 	require.Equal(t, original, stored.Hostinfo().AsStruct())
 	require.Equal(t, netip.MustParseAddrPort("192.0.2.1:41641"), stored.Endpoints().At(0))
 }
@@ -427,6 +431,10 @@ func TestMapRequestDERPLatencyJitterEmitsNoPeerChange(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, 1, int(after.Hostinfo().NetInfo().PreferredDERP()),
 		"the DERP region must survive a latency-only request")
+	require.Zero(t, after.Hostinfo().NetInfo().DERPLatency().Len())
+	samples, received := s.DERPLatency(after)
+	require.False(t, received.IsZero())
+	require.Equal(t, 0.025, samples["1-v4"])
 }
 
 // TestMapRequestOmittedNetInfoIsNoChange pins that a MapRequest carrying

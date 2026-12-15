@@ -38,6 +38,10 @@ func (v *VersionInfo) String() string {
 	return sb.String()
 }
 
+// Set with -ldflags -X when the image tag is independent of the Headscale
+// version used for database and API compatibility checks.
+var sourceVersion string
+
 var buildInfo = sync.OnceValues(debug.ReadBuildInfo)
 
 var GetVersionInfo = sync.OnceValue(func() *VersionInfo {
@@ -57,8 +61,9 @@ var GetVersionInfo = sync.OnceValue(func() *VersionInfo {
 		return info
 	}
 
-	// Extract version from module path or main version
-	if buildInfo.Main.Version != "" && buildInfo.Main.Version != "(devel)" {
+	if sourceVersion != "" {
+		info.Version = sourceVersion
+	} else if buildInfo.Main.Version != "" && buildInfo.Main.Version != "(devel)" {
 		info.Version = buildInfo.Main.Version
 	}
 

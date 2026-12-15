@@ -25,9 +25,10 @@ const versionJSON = `{
 
 var versionCases = []cliCase{
 	{
-		name:   "text",
-		args:   "version",
-		stdout: "{versiontext}",
+		name:    "a development build prints the version without an update hint",
+		args:    "version",
+		release: "dev",
+		stdout:  "{devtext}",
 	},
 	{
 		name:   "json has the Go field names",
@@ -116,7 +117,6 @@ func versionSetup(tb testing.TB, f *fixture) {
 	tb.Helper()
 
 	v := types.GetVersionInfo()
-	f.vars["versiontext"] = v.String()
 	f.vars["version"] = v.Version
 	f.vars["commit"] = v.Commit
 	f.vars["buildtime"] = v.BuildTime
@@ -127,7 +127,11 @@ func versionSetup(tb testing.TB, f *fixture) {
 
 	f.releases = []string{"v0.29.0", "v0.30.1", "v0.31.0-beta.2", "not-a-version"}
 
-	for name, version := range map[string]string{"releasetext": "0.30.0", "betatext": "0.31.0-beta.1"} {
+	for name, version := range map[string]string{
+		"devtext":     "dev",
+		"releasetext": "0.30.0",
+		"betatext":    "0.31.0-beta.1",
+	} {
 		r := *v
 		r.Version = version
 		f.vars[name] = r.String()

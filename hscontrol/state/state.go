@@ -750,6 +750,24 @@ func (s *State) SetDERPMap(dm *tailcfg.DERPMap) {
 	s.derpMap.Store(derp.ApplyPolicy(dm, s.polMan.DERPMap()))
 }
 
+// RefreshDERPMap installs a periodic refresh only if the merged map still
+// has a region. As at startup, a policy may supply the only regions. Keep
+// the new base even when the policy currently masks all of its changes.
+func (s *State) RefreshDERPMap(dm *tailcfg.DERPMap) (bool, error) {
+	s.derpMu.Lock()
+	defer s.derpMu.Unlock()
+	next := derp.ApplyPolicy(dm, s.polMan.DERPMap())
+	if next == nil || len(next.Regions) == 0 {
+		return false, errors.New("refusing an empty DERP map refresh")
+	}
+	s.configDERPMap = dm
+	if reflect.DeepEqual(next, s.derpMap.Load()) {
+		return false, nil
+	}
+	s.derpMap.Store(next)
+	return true, nil
+}
+
 // applyPolicyDERPMap applies the current policy's derpMap to the configured
 // DERP map again and reports whether the map nodes get changed.
 func (s *State) applyPolicyDERPMap() bool {
@@ -5699,7 +5717,26 @@ func hasReportedHostnameChange(hostname string, reported *tailcfg.Hostinfo) bool
 // it to [types.Node.PeerChangeFromMapRequest], [types.Node.ApplyPeerChange],
 // the mapRequestDelta classification, and (if the policy reads it)
 // [types.NodeView.HasPolicyChange].
-func (s *State) UpdateNodeFromMapRequest(id types.NodeID, req tailcfg.MapRequest) (change.Change, error) { //nolint:gocyclo // central map-request reconciliation; the sequential branch flow reads clearer as one function than split across helpers
+func (s *State) UpdateNodeFromMapRequest(id types.NodeID, req tailcfg.MapRequest) (change.Change, error) {
+	if req.Hostinfo == nil || req.Hostinfo.NetInfo == nil || req.Hostinfo.NetInfo.DERPLatency == nil {
+		return s.updateNodeFromMapRequest(id, req)
+	}
+	// Separate measurements before any storage, logging or peer comparison,
+	// even for callers outside Noise. Do not mutate the caller's request.
+	received := time.Now()
+	hi, ni := *req.Hostinfo, *req.Hostinfo.NetInfo
+	samples := ni.DERPLatency
+	ni.DERPLatency = nil
+	hi.NetInfo = &ni
+	req.Hostinfo = &hi
+	c, err := s.updateNodeFromMapRequest(id, req)
+	if err == nil {
+		s.recordDERPLatency(id, req.NodeKey, samples, received)
+	}
+	return c, err
+}
+
+func (s *State) updateNodeFromMapRequest(id types.NodeID, req tailcfg.MapRequest) (change.Change, error) { //nolint:gocyclo // central map-request reconciliation; the sequential branch flow reads clearer as one function than split across helpers
 	log.Trace().
 		Caller().
 		Uint64(zf.NodeID, id.Uint64()).

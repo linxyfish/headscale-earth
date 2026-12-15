@@ -18,6 +18,7 @@ func init() {
 }
 
 type derpLatencyNode struct {
+	Location   *mapLocation         `json:"location,omitempty"`
 	NodeKey    string               `json:"nodeKey"`
 	HomeDERP   tailcfg.DERPRegionID `json:"homeDerp"`
 	Latency    map[string]float64   `json:"latency,omitempty" doc:"Round-trip time in seconds by region and address family, e.g. 1-v4."`
@@ -25,6 +26,7 @@ type derpLatencyNode struct {
 }
 
 type derpLatencyRegion struct {
+	Location  *mapLocation         `json:"location,omitempty"`
 	ID        tailcfg.DERPRegionID `json:"id"`
 	Code      string               `json:"code"`
 	Name      string               `json:"name"`
@@ -37,8 +39,9 @@ type derpLatencyRegion struct {
 type derpLatencyOutput struct {
 	CacheControl string `header:"Cache-Control"`
 	Body         struct {
-		Nodes   []derpLatencyNode   `json:"nodes" nullable:"false"`
-		Regions []derpLatencyRegion `json:"regions" nullable:"false"`
+		PeerPing bool                `json:"peerPing"`
+		Nodes    []derpLatencyNode   `json:"nodes" nullable:"false"`
+		Regions  []derpLatencyRegion `json:"regions" nullable:"false"`
 	}
 }
 
@@ -50,12 +53,14 @@ func registerDERPLatency(api huma.API, b Backend) {
 		Summary:     "List reported DERP latency and home regions",
 		Tags:        []string{"Nodes"},
 		Security:    bearerAuth,
-	}, func(_ context.Context, _ *struct{}) (*derpLatencyOutput, error) {
+	}, func(ctx context.Context, _ *struct{}) (*derpLatencyOutput, error) {
 		out := &derpLatencyOutput{CacheControl: "no-store"}
+		out.Body.PeerPing = true
+		geo := globeLocator()
 		nodes := b.State.NodeSnapshot().ListNodes()
 		out.Body.Nodes = make([]derpLatencyNode, 0, nodes.Len())
 		for _, node := range nodes.All() {
-			entry := derpLatencyNode{NodeKey: node.NodeKey().String()}
+			entry := derpLatencyNode{NodeKey: node.NodeKey().String(), Location: geo.device(node.Hostinfo(), node.Endpoints())}
 			if hi := node.Hostinfo(); hi.Valid() && hi.NetInfo().Valid() {
 				if home := hi.NetInfo().PreferredDERP(); home.IsValid() {
 					entry.HomeDERP = home
@@ -70,13 +75,15 @@ func registerDERPLatency(api huma.API, b Backend) {
 
 		out.Body.Regions = []derpLatencyRegion{}
 		if dm := b.State.DERPMap(); dm.Valid() {
+			dnsCtx, cancel := context.WithTimeout(ctx, 400*time.Millisecond)
+			defer cancel()
 			for id, region := range dm.Regions().All() {
 				if !region.Valid() || !id.IsValid() {
 					continue
 				}
 				out.Body.Regions = append(out.Body.Regions, derpLatencyRegion{
 					ID: id, Code: region.RegionCode(), Name: region.RegionName(),
-					Latitude: region.Latitude(), Longitude: region.Longitude(),
+					Latitude: region.Latitude(), Longitude: region.Longitude(), Location: geo.relay(dnsCtx, region),
 					Servers: region.Nodes().Len(), NoMeasure: region.NoMeasureNoHome(),
 				})
 			}

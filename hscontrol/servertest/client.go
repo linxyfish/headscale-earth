@@ -59,6 +59,7 @@ type TestClient struct {
 	stopFollowup context.CancelFunc
 	// c2nHandler answers c2n requests; see [WithC2NHandler].
 	c2nHandler http.Handler
+	pinger     controlclient.Pinger
 
 	// Connection lifecycle.
 	pollCtx    context.Context //nolint:containedctx // test-only; context stored for cancel control
@@ -116,6 +117,7 @@ type clientConfig struct {
 	loginFlags   controlclient.LoginFlags
 	endpoints    []tailcfg.Endpoint
 	c2nHandler   http.Handler
+	pinger       controlclient.Pinger
 }
 
 // WithoutNetmapHistory retains only the latest netmap and one queued update.
@@ -177,6 +179,11 @@ func WithLoginFlags(flags controlclient.LoginFlags) ClientOption {
 // tailscaled does once it has found its paths.
 func WithEndpoints(eps ...tailcfg.Endpoint) ClientOption {
 	return func(c *clientConfig) { c.endpoints = eps }
+}
+
+// WithPinger supplies the local ping implementation to the real control client.
+func WithPinger(p controlclient.Pinger) ClientOption {
+	return func(c *clientConfig) { c.pinger = p }
 }
 
 // WithC2NHandler makes the client answer c2n requests from the server
@@ -272,6 +279,7 @@ func TryNewClient(tb testing.TB, server *TestServer, name string, opts ...Client
 		loginFlags: cc.loginFlags,
 		endpoints:  cc.endpoints,
 		c2nHandler: cc.c2nHandler,
+		pinger:     cc.pinger,
 		updates:    make(chan *netmap.NetworkMap, updateBuffer),
 		firstMap:   make(chan struct{}),
 		bus:        bus,
@@ -358,6 +366,7 @@ func (c *TestClient) newDirect(
 		Dialer:               c.dialer,
 		Bus:                  c.bus,
 		C2NHandler:           c.c2nHandler,
+		Pinger:               c.pinger,
 	})
 	if err == nil && len(c.endpoints) > 0 {
 		direct.SetEndpoints(c.endpoints)

@@ -34,6 +34,10 @@ type derpLatencyReport struct {
 // RecordDERPLatency stores only samples from an accepted map update. The
 // report is optional and must never cause a normal map request to fail.
 func (s *State) RecordDERPLatency(node types.NodeView, samples map[string]float64) {
+	s.recordDERPLatency(node.ID(), node.NodeKey(), samples, time.Now())
+}
+
+func (s *State) recordDERPLatency(id types.NodeID, nodeKey key.NodePublic, samples map[string]float64, received time.Time) {
 	if len(samples) == 0 || len(samples) > maxLatencySamples {
 		return
 	}
@@ -63,12 +67,16 @@ func (s *State) RecordDERPLatency(node types.NodeView, samples map[string]float6
 	defer c.mu.Unlock()
 
 	// Deletion or key rotation can race the completed map request.
-	current, ok := s.GetNodeByID(node.ID())
-	if !ok || current.NodeKey() != node.NodeKey() || current.IsExpired() {
+	current, ok := s.GetNodeByID(id)
+	if !ok || current.NodeKey() != nodeKey || current.IsExpired() {
+		return
+	}
+	// A slower, persist-worthy update may finish after a newer lite report.
+	if prev, ok := c.reports.PeekOk(id); ok && prev.nodeKey == nodeKey && !received.After(prev.receivedAt) {
 		return
 	}
 	c.reports.MaxEntries = maxLatencyReports
-	c.reports.Set(node.ID(), derpLatencyReport{node.NodeKey(), latency, time.Now().UTC()})
+	c.reports.Set(id, derpLatencyReport{nodeKey, latency, received})
 }
 
 // DERPLatency returns the latest client-reported seconds and server receipt
@@ -85,7 +93,7 @@ func (s *State) DERPLatency(node types.NodeView) (map[string]float64, time.Time)
 	if !ok || report.nodeKey != node.NodeKey() || node.IsExpired() {
 		return nil, time.Time{}
 	}
-	return maps.Clone(report.latency), report.receivedAt
+	return maps.Clone(report.latency), report.receivedAt.UTC()
 }
 
 func (c *derpLatencyCache) remove(id types.NodeID) {

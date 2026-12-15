@@ -8,8 +8,29 @@ import (
 
 	"github.com/juanfont/headscale/hscontrol/types"
 	"github.com/stretchr/testify/require"
+	"tailscale.com/tailcfg"
 	"tailscale.com/types/key"
 )
+
+func TestRefreshDERPMap(t *testing.T) {
+	_, s, _ := persistTestSetup(t)
+	original := &tailcfg.DERPMap{Regions: map[tailcfg.DERPRegionID]*tailcfg.DERPRegion{1: {RegionID: 1, RegionCode: "one"}}}
+	s.SetDERPMap(original)
+	changed, err := s.RefreshDERPMap(original.Clone())
+	require.NoError(t, err)
+	require.False(t, changed)
+	changed, err = s.RefreshDERPMap(&tailcfg.DERPMap{HomeParams: &tailcfg.DERPHomeParams{}})
+	require.Error(t, err)
+	require.False(t, changed)
+	require.Equal(t, original, s.configDERPMap)
+	require.Equal(t, "one", s.DERPMap().Regions().Get(1).RegionCode())
+	updated := original.Clone()
+	updated.Regions[1].RegionCode = "new"
+	changed, err = s.RefreshDERPMap(updated)
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.Equal(t, "new", s.DERPMap().Regions().Get(1).RegionCode())
+}
 
 func TestDERPLatencyRetention(t *testing.T) {
 	_, s, id := persistTestSetup(t)
@@ -22,6 +43,7 @@ func TestDERPLatencyRetention(t *testing.T) {
 		"3-v6": math.Inf(1), "5-v6": 0, "9007199254740992-v4": 1,
 	}
 	s.RecordDERPLatency(node, samples)
+	s.recordDERPLatency(id, node.NodeKey(), map[string]float64{"1-v4": 0.5}, time.Now().Add(-time.Minute))
 	samples["1-v4"] = 42
 	got, received := s.DERPLatency(node)
 	require.Equal(t, map[string]float64{"1-v4": 0.02, "23-v6": 0.005}, got)

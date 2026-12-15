@@ -67,7 +67,8 @@ func TestAPIV1DERPLatency(t *testing.T) {
 	require.Equal(t, "no-store", resp.Header().Get("Cache-Control"))
 	require.NotContains(t, resp.Body.String(), "private.example")
 	var body struct {
-		Nodes []struct {
+		PeerPing bool
+		Nodes    []struct {
 			NodeKey    string
 			HomeDERP   int
 			Latency    map[string]float64
@@ -76,6 +77,7 @@ func TestAPIV1DERPLatency(t *testing.T) {
 		Regions []struct{ ID, Servers int }
 	}
 	require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &body))
+	require.True(t, body.PeerPing)
 	require.Len(t, body.Nodes, 1)
 	row := body.Nodes[0]
 	require.Equal(t, node.NodeKey.String(), row.NodeKey)

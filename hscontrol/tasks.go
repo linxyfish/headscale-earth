@@ -261,9 +261,14 @@ func (h *Headscale) refreshDERPMap(ctx context.Context) {
 			continue
 		}
 
-		h.state.SetDERPMap(derpMap)
-
-		h.Change(change.DERPMap())
+		changed, err := h.state.RefreshDERPMap(derpMap)
+		if err != nil {
+			log.Warn().Err(err).Msg("keeping previous DERP map")
+			continue
+		}
+		if changed {
+			h.Change(change.DERPMap())
+		}
 	}
 }
 

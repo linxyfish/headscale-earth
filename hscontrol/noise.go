@@ -216,6 +216,7 @@ func (h *Headscale) NoiseUpgradeHandler(
 		// c2n response endpoint: receives the HTTP response a node produced for a
 		// c2n [tailcfg.PingRequest]. Only the target node's Noise session may answer.
 		r.Post("/c2n-response", ns.C2NResponseHandler)
+		r.Post("/peer-ping-response", ns.PeerPingResponseHandler)
 	})
 
 	// Serve returns once the listener is drained; the connection outlives it.
@@ -329,6 +330,32 @@ func overrideRemoteAddr(addr string) func(http.Handler) http.Handler {
 func (ns *noiseServer) NotImplementedHandler(writer http.ResponseWriter, req *http.Request) {
 	log.Trace().Caller().Str("path", req.URL.String()).Msg("not implemented handler hit")
 	http.Error(writer, "Not implemented yet", http.StatusNotImplemented)
+}
+
+// PeerPingResponseHandler is mounted only on Noise. The Tailscale client
+// sends a JSON PingResponse without an HTTP Content-Type header.
+func (ns *noiseServer) PeerPingResponseHandler(w http.ResponseWriter, req *http.Request) {
+	id := req.URL.Query().Get("id")
+	st := ns.headscale.state
+	if !st.PeerPingPending(id, ns.machineKey) {
+		http.NotFound(w, req)
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, req.Body, 4096))
+	if err != nil {
+		status := http.StatusBadRequest
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			status = http.StatusRequestEntityTooLarge
+		}
+		http.Error(w, "invalid peer ping body", status)
+		return
+	}
+	var r tailcfg.PingResponse
+	if json.Unmarshal(body, &r) != nil || !st.CompletePeerPing(id, ns.machineKey, r) {
+		http.Error(w, "invalid peer ping response", http.StatusBadRequest)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // maxC2NResponseBytes bounds the c2n response body a node may send. The
@@ -878,7 +905,11 @@ func (ns *noiseServer) PollNetMapHandler(
 	ns.recordLastControlAddress(nv, req.RemoteAddr)
 
 	sess := ns.headscale.newMapSession(req.Context(), mapRequest, writer, nv)
-	sess.derpLatency = derpLatency
+	// The state layer consumes the optional report separately, only if the
+	// update succeeds. Attach it after cloning to avoid copying untrusted maps.
+	if derpLatency != nil {
+		sess.req.Hostinfo.NetInfo.DERPLatency = derpLatency
+	}
 	sess.log.Trace().Caller().Msg("a node sending a MapRequest with Noise protocol")
 
 	if !sess.isStreaming() {

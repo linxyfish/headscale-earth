@@ -40,11 +40,10 @@ type contextKey string
 const nodeNameContextKey = contextKey("nodeName")
 
 type mapSession struct {
-	h           *Headscale
-	req         tailcfg.MapRequest
-	ctx         context.Context //nolint:containedctx
-	capVer      tailcfg.CapabilityVersion
-	derpLatency map[string]float64
+	h      *Headscale
+	req    tailcfg.MapRequest
+	ctx    context.Context //nolint:containedctx
+	capVer tailcfg.CapabilityVersion
 
 	ch             chan *tailcfg.MapResponse
 	cancelCh       chan struct{}
@@ -142,10 +141,7 @@ func (m *mapSession) afterServeLongPoll() {
 // immediately after use so a long poll never retains an unbounded report.
 func (m *mapSession) applyMapRequest() (change.Change, error) {
 	c, err := m.h.state.UpdateNodeFromMapRequest(m.node.ID(), m.req)
-	if err == nil {
-		m.h.state.RecordDERPLatency(m.node, m.derpLatency)
-	}
-	m.derpLatency = nil
+	m.req.Hostinfo = nil
 	return c, err
 }
 

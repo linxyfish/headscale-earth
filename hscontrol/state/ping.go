@@ -20,10 +20,13 @@ const clientUpdateWindow = 10 * time.Minute
 // channel within their own timeout. It also remembers the client updates
 // nodes started over c2n.
 type pingTracker struct {
-	mu      sync.Mutex
-	pending map[string]*pendingPing
-	c2n     map[string]*pendingC2N
-	updates map[types.NodeID]startedUpdate
+	mu          sync.Mutex
+	pending     map[string]*pendingPing
+	c2n         map[string]*pendingC2N
+	updates     map[types.NodeID]startedUpdate
+	peers       map[string]*pendingPeerPing
+	peerSources map[types.NodeID]time.Time // zero while active, then the next allowed start
+	done        chan struct{}
 }
 
 type pendingPing struct {
@@ -47,9 +50,12 @@ type startedUpdate struct {
 
 func newPingTracker() *pingTracker {
 	return &pingTracker{
-		pending: make(map[string]*pendingPing),
-		c2n:     make(map[string]*pendingC2N),
-		updates: make(map[types.NodeID]startedUpdate),
+		pending:     make(map[string]*pendingPing),
+		c2n:         make(map[string]*pendingC2N),
+		updates:     make(map[types.NodeID]startedUpdate),
+		peers:       make(map[string]*pendingPeerPing),
+		peerSources: make(map[types.NodeID]time.Time),
+		done:        make(chan struct{}),
 	}
 }
 
@@ -107,6 +113,13 @@ func (pt *pingTracker) cancel(pingID string) {
 func (pt *pingTracker) drain() {
 	pt.mu.Lock()
 	defer pt.mu.Unlock()
+
+	select {
+	case <-pt.done:
+	default:
+		close(pt.done)
+	}
+	clear(pt.peers)
 
 	for id, pp := range pt.pending {
 		close(pp.responseCh)

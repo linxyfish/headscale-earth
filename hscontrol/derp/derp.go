@@ -175,6 +175,11 @@ func loadDERPMapFromURL(ctx context.Context, addr url.URL) (*tailcfg.DERPMap, er
 		return nil, fmt.Errorf("DERP map %s: %w", addr.Redacted(), err)
 	}
 
+	// Even a 200 may be a JSON error page. Treat an empty document like an
+	// empty local map, so refresh keeps the last successfully loaded regions.
+	if len(derpMap.Regions) == 0 && derpMap.HomeParams == nil {
+		return nil, fmt.Errorf("%w: %s", errEmptyDERPMapFile, addr.Redacted())
+	}
 	err = validateRegions(&derpMap)
 	if err != nil {
 		return nil, fmt.Errorf("DERP map %s: %w", addr.Redacted(), err)
