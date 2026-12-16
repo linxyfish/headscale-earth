@@ -57,12 +57,21 @@ type derpLatencyRegion struct {
 	NoMeasure bool                 `json:"noMeasure"`
 }
 
+type derpForward struct {
+	SourceKey  string               `json:"sourceKey"`
+	TargetKey  string               `json:"targetKey"`
+	RegionID   tailcfg.DERPRegionID `json:"regionId"`
+	Bytes      uint64               `json:"bytes"`
+	ObservedAt time.Time            `json:"observedAt"`
+}
+
 type derpLatencyOutput struct {
 	CacheControl string `header:"Cache-Control"`
 	Body         struct {
-		PeerPing bool                `json:"peerPing"`
-		Nodes    []derpLatencyNode   `json:"nodes" nullable:"false"`
-		Regions  []derpLatencyRegion `json:"regions" nullable:"false"`
+		PeerPing  bool                `json:"peerPing"`
+		Forwarded *[]derpForward      `json:"forwarded,omitempty" nullable:"false" doc:"Encrypted WireGuard data bytes written by the embedded DERP server per direction in the last minute."`
+		Nodes     []derpLatencyNode   `json:"nodes" nullable:"false"`
+		Regions   []derpLatencyRegion `json:"regions" nullable:"false"`
 	}
 }
 
@@ -78,7 +87,19 @@ func registerDERPLatency(api huma.API, b Backend) {
 		out := &derpLatencyOutput{CacheControl: "no-store"}
 		out.Body.PeerPing = true
 		geo := globeLocator()
-		nodes := b.State.NodeSnapshot().ListNodes()
+		snap := b.State.NodeSnapshot()
+		if b.Cfg != nil && b.Cfg.DERP.Server.Enabled {
+			forwards := b.State.DERPForwards(snap)
+			rows := make([]derpForward, 0, len(forwards))
+			for _, f := range forwards {
+				rows = append(rows, derpForward{
+					SourceKey: f.Source.String(), TargetKey: f.Target.String(),
+					RegionID: b.Cfg.DERP.Server.RegionID, Bytes: f.Bytes, ObservedAt: f.ObservedAt,
+				})
+			}
+			out.Body.Forwarded = &rows
+		}
+		nodes := snap.ListNodes()
 		out.Body.Nodes = make([]derpLatencyNode, 0, nodes.Len())
 		for _, node := range nodes.All() {
 			entry := derpLatencyNode{NodeKey: node.NodeKey().String(), Location: geo.device(node.Hostinfo(), node.Endpoints())}

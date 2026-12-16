@@ -1,7 +1,6 @@
 package server
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -57,12 +56,14 @@ type DERPServer struct {
 	key           key.NodePrivate
 	cfg           *types.DERPConfig
 	tailscaleDERP *derpserver.Server
+	onForward     func(source, target key.NodePublic, size uint32)
 }
 
 func NewDERPServer(
 	serverURL string,
 	derpKey key.NodePrivate,
 	cfg *types.DERPConfig,
+	onForward func(source, target key.NodePublic, size uint32),
 ) (*DERPServer, error) {
 	log.Trace().Caller().Msg("creating new embedded DERP server")
 	server := derpserver.New(derpKey, util.TSLogfWrapper()) // nolint // zerolinter complains
@@ -77,6 +78,7 @@ func NewDERPServer(
 		key:           derpKey,
 		cfg:           cfg,
 		tailscaleDERP: server,
+		onForward:     onForward,
 	}, nil
 }
 
@@ -250,8 +252,7 @@ func (d *DERPServer) serveWebsocket(writer http.ResponseWriter, req *http.Reques
 	}
 
 	wc := wsconn.NetConn(req.Context(), websocketConn, websocket.MessageBinary, req.RemoteAddr)
-	brw := bufio.NewReadWriter(bufio.NewReader(wc), bufio.NewWriter(wc))
-	d.tailscaleDERP.Accept(req.Context(), wc, brw, req.RemoteAddr)
+	d.accept(req.Context(), wc, nil, req.RemoteAddr)
 }
 
 func (d *DERPServer) servePlain(writer http.ResponseWriter, req *http.Request) {
@@ -296,16 +297,21 @@ func (d *DERPServer) servePlain(writer http.ResponseWriter, req *http.Request) {
 	if !fastStart {
 		pubKey := d.key.Public()
 		pubKeyStr, _ := pubKey.MarshalText() //nolint
-		fmt.Fprintf(conn, "HTTP/1.1 101 Switching Protocols\r\n"+
+		_ = netConn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+		_, err = fmt.Fprintf(netConn, "HTTP/1.1 101 Switching Protocols\r\n"+
 			"Upgrade: DERP\r\n"+
 			"Connection: Upgrade\r\n"+
 			"Derp-Version: %v\r\n"+
 			"Derp-Public-Key: %s\r\n\r\n",
 			derp.ProtocolVersion,
 			string(pubKeyStr))
+		if err != nil {
+			_ = netConn.Close()
+			return
+		}
 	}
 
-	d.tailscaleDERP.Accept(req.Context(), netConn, conn, netConn.RemoteAddr().String())
+	d.accept(req.Context(), netConn, conn.Reader, netConn.RemoteAddr().String())
 }
 
 // DERPProbeHandler is the endpoint that js/wasm clients hit to measure

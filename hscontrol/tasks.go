@@ -158,6 +158,10 @@ func (h *Headscale) scheduledTasks(ctx context.Context) {
 			}
 
 		case <-expireTicker.C:
+			if h.cfg.DERP.Server.Enabled {
+				h.state.ExpireDERPForwards()
+			}
+
 			var (
 				expiredNodeChanges []change.Change
 				changed            bool

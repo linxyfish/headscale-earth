@@ -244,6 +244,7 @@ type State struct {
 	derpMu        sync.Mutex
 	configDERPMap *tailcfg.DERPMap
 	derpLatency   derpLatencyCache
+	derpForwards  derpForwardCache
 	// polMan handles policy evaluation and management
 	polMan policy.PolicyManager
 

@@ -277,6 +277,7 @@ func NewHeadscale(ctx context.Context, cfg *types.Config) (_ *Headscale, err err
 			cfg.ServerURL,
 			key.NodePrivate(*derpServerKey),
 			&cfg.DERP,
+			app.state.RecordDERPForward,
 		)
 		if err != nil {
 			return nil, err
