@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/juanfont/headscale/hscontrol/db"
 	"github.com/juanfont/headscale/hscontrol/types"
 )
 
@@ -32,6 +33,34 @@ type PreAuthKey struct {
 	Expiration *time.Time `json:"expiration" nullable:"true"`
 	CreatedAt  time.Time  `json:"createdAt"`
 	ACLTags    []string   `json:"aclTags"    nullable:"false"`
+}
+
+// ListedPreAuthKey adds the editable description and concurrency token to
+// stored keys only. Creation keeps the one-time secret response unchanged.
+type ListedPreAuthKey struct {
+	PreAuthKey
+	Description string `json:"description"`
+	EditVersion string `json:"editVersion"`
+}
+
+// EditPreAuthKeyRequestBody replaces all editable settings. A null
+// expiration clears the deadline. An omitted expiration is an error.
+type EditPreAuthKeyRequestBody struct {
+	ID          string     `json:"id" pattern:"^[1-9][0-9]*$"`
+	EditVersion string     `json:"editVersion" minLength:"1"`
+	Description string     `json:"description" maxLength:"255"`
+	Reusable    bool       `json:"reusable"`
+	Ephemeral   bool       `json:"ephemeral"`
+	ACLTags     []string   `json:"aclTags" nullable:"false"`
+	Expiration  *time.Time `json:"expiration" nullable:"true"`
+}
+
+type editPreAuthKeyInput struct {
+	Body EditPreAuthKeyRequestBody
+}
+
+type editPreAuthKeyOutput struct {
+	Body struct{}
 }
 
 // CreatePreAuthKeyRequestBody is the v1.CreatePreAuthKeyRequest body. Every
@@ -80,7 +109,7 @@ type (
 
 type listPreAuthKeysOutput struct {
 	Body struct {
-		PreAuthKeys []PreAuthKey `json:"preAuthKeys" nullable:"false"`
+		PreAuthKeys []ListedPreAuthKey `json:"preAuthKeys" nullable:"false"`
 	}
 }
 
@@ -133,6 +162,35 @@ func registerPreAuthKeys(api huma.API, b Backend) {
 		out.Body.PreAuthKey = preAuthKeyNewToResponse(preAuthKey)
 
 		return out, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "editPreAuthKey",
+		Method:      http.MethodPut,
+		Path:        "/api/v1/preauthkey",
+		Summary:     "Replace pre-auth key settings",
+		Tags:        []string{"PreAuthKeys"},
+		Security:    bearerAuth,
+		Errors:      []int{http.StatusBadRequest, http.StatusNotFound, http.StatusConflict},
+	}, func(ctx context.Context, in *editPreAuthKeyInput) (*editPreAuthKeyOutput, error) {
+		id, err := parsePreAuthKeyID(in.Body.ID)
+		if err != nil {
+			return nil, err
+		}
+
+		err = b.State.EditPreAuthKey(id, db.PreAuthKeyEdit{
+			EditVersion: in.Body.EditVersion,
+			Description: in.Body.Description,
+			Reusable:    in.Body.Reusable,
+			Ephemeral:   in.Body.Ephemeral,
+			Tags:        in.Body.ACLTags,
+			Expiration:  in.Body.Expiration,
+		})
+		if err != nil {
+			return nil, mapError("editing pre-auth key", err)
+		}
+
+		return &editPreAuthKeyOutput{}, nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -200,12 +258,12 @@ func registerPreAuthKeys(api huma.API, b Backend) {
 
 		out := &listPreAuthKeysOutput{}
 
-		out.Body.PreAuthKeys = make([]PreAuthKey, 0, len(preAuthKeys))
+		out.Body.PreAuthKeys = make([]ListedPreAuthKey, 0, len(preAuthKeys))
 		for i := range preAuthKeys {
 			if preAuthKeys[i].Revoked == nil {
 				out.Body.PreAuthKeys = append(
 					out.Body.PreAuthKeys,
-					preAuthKeyToResponse(&preAuthKeys[i]),
+					preAuthKeyToResponse(preAuthKeys[i].View()),
 				)
 			}
 		}
@@ -240,25 +298,30 @@ func preAuthKeyNewToResponse(key *types.PreAuthKeyNew) PreAuthKey {
 
 // preAuthKeyToResponse builds the v1 response for a stored key, with its key
 // field masked (see maskedPreAuthKey).
-func preAuthKeyToResponse(key *types.PreAuthKey) PreAuthKey {
-	out := PreAuthKey{
-		ID:         formatID(key.ID),
-		Key:        maskedPreAuthKey(key.Prefix),
-		Reusable:   key.Reusable,
-		Ephemeral:  key.Ephemeral,
-		Used:       key.Used,
-		ACLTags:    nonNilTags(key.Tags),
-		Expiration: key.Expiration,
+func preAuthKeyToResponse(key types.PreAuthKeyView) ListedPreAuthKey {
+	out := ListedPreAuthKey{
+		PreAuthKey: PreAuthKey{
+			ID:        formatID(key.ID()),
+			Key:       maskedPreAuthKey(key.Prefix()),
+			Reusable:  key.Reusable(),
+			Ephemeral: key.Ephemeral(),
+			Used:      key.Used(),
+			ACLTags:   nonNilTags(key.Tags().AsSlice()),
+		},
+		Description: key.Description(),
+		EditVersion: key.EditVersion(),
 	}
 
-	if key.User != nil {
-		u := userFromView(key.User.View())
+	if key.User().Valid() {
+		u := userFromView(key.User())
 		out.User = &u
 	}
 
-	if key.CreatedAt != nil {
-		out.CreatedAt = *key.CreatedAt
+	if expiration, ok := key.Expiration().GetOk(); ok {
+		out.Expiration = &expiration
 	}
+
+	out.CreatedAt = key.CreatedAt().Get()
 
 	return out
 }

@@ -4,6 +4,10 @@
 
 **Minimum supported Tailscale client version: v1.86.0**
 
+### Editing auth keys in Headscale DIY
+
+The authenticated v1 pre-auth key list now includes a description and an edit version. Submit the ID, edit version, description, tags, expiration, reusable flag and ephemeral flag to `PUT /api/v1/preauthkey` to update an active key in place. Stale edits return HTTP 409. Existing device settings are preserved.
+
 ### CLI redesigned
 
 The `headscale` command line has a new structure. The target of a command is now a positional argument, and a node or a user can be named instead of given by ID. Every list has `--columns`, `--filter` and `--sort`, and every entity has `get`. The CLI now talks to the new Headscale API, and `--output json` prints the objects of that API.

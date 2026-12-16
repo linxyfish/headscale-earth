@@ -5,6 +5,8 @@
       {
         "aclTags": [],
         "createdAt": "\u003ctimestamp\u003e",
+        "description": "",
+        "editVersion": "f0721dcdf0633aa3e4146f722a242042d830c9420c534b18cdb66518265d7cc6",
         "ephemeral": false,
         "expiration": "\u003ctimestamp\u003e",
         "id": "1",
@@ -27,6 +29,8 @@
           "tag:test"
         ],
         "createdAt": "\u003ctimestamp\u003e",
+        "description": "",
+        "editVersion": "af4af574cafe85ca4cc6729c3ecdeb4ca320a090ea4e86ee416182861ba2aa87",
         "ephemeral": true,
         "expiration": "\u003ctimestamp\u003e",
         "id": "2",

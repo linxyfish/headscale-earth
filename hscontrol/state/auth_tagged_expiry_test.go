@@ -1648,6 +1648,56 @@ func newRetagTestState(t *testing.T) *State {
 	return s
 }
 
+// A stale in-flight reauthentication must roll back both the database and
+// NodeStore. A fresh registration with the same secret gets the new settings.
+func TestEditPreAuthKeyRegistration(t *testing.T) {
+	s := newRetagTestState(t)
+	user := s.CreateUserForTest("edit-user")
+	_, err := s.SetPolicy([]byte(`{"tagOwners":{"tag:ci":["edit-user@"]}}`))
+	require.NoError(t, err)
+	made, err := s.CreatePreAuthKey(user.TypedID(), true, true, nil, nil)
+	require.NoError(t, err)
+	c := registerForPAKRereg(t, s, made)
+	view, stale := c.lookup(t, made.Key)
+	require.NotNil(t, stale.FirstUsed)
+	before, stored := c.fields(t)
+
+	err = s.EditPreAuthKey(made.ID, db.PreAuthKeyEdit{
+		EditVersion: stale.View().EditVersion(), Tags: []string{"tag:undefined"},
+	})
+	require.ErrorIs(t, err, ErrRequestedTagsInvalidOrNotPermitted)
+
+	err = s.EditPreAuthKey(made.ID, db.PreAuthKeyEdit{
+		EditVersion: stale.View().EditVersion(), Tags: []string{"tag:ci"},
+	})
+	require.NoError(t, err)
+	reg := c.regReq
+	reg.NodeKey = key.NewNode().Public()
+	_, err = c.reregister(view, stale, reg)
+	require.ErrorIs(t, err, types.PAKError("authkey changed"))
+
+	joined := registerForPAKRereg(t, s, made)
+	require.Equal(t, []string{"tag:ci"}, joined.node.Tags().AsSlice())
+	require.False(t, joined.node.IsEphemeral())
+	require.False(t, joined.node.UserID().Valid())
+	used, err := s.GetPreAuthKey(made.Key)
+	require.NoError(t, err)
+	require.True(t, used.Used)
+	require.Equal(t, stale.FirstUsed, used.FirstUsed)
+	require.Equal(t, stale.Hash, used.Hash)
+	require.Equal(t, stale.UserID, used.UserID)
+
+	after, persisted := c.fields(t)
+	require.Equal(t, before, after)
+	require.Equal(t, stored, persisted)
+	original, ok := s.GetNodeByID(c.node.ID())
+	require.True(t, ok)
+	require.True(t, original.IsEphemeral())
+	row, err := s.db.GetNodeByID(c.node.ID())
+	require.NoError(t, err)
+	require.True(t, row.Ephemeral)
+}
+
 // TestPreAuthKeyReauthPersistsAuthKeyID pins a bug found while working on #3370:
 // on re-registration with a *different* key, HandleNodeFromPreAuthKey updates
 // node.AuthKeyID in the NodeStore (state.go, in the in-place closure) but
@@ -2303,7 +2353,7 @@ func TestPAKReregisterRollbackKeepsPriorWrite(t *testing.T) {
 	// Another registration consumes the key after the lookup read its row, so
 	// the transaction's compare-and-set fails.
 	err = s.db.Write(func(tx *gorm.DB) error {
-		return db.UsePreAuthKey(tx, &types.PreAuthKey{ID: pak.ID})
+		return db.UsePreAuthKey(tx, pak.Clone())
 	})
 	require.NoError(t, err)
 
@@ -2345,7 +2395,7 @@ func TestPAKClaimOfTaggedNodeClearsEphemeral(t *testing.T) {
 	// Another registration consumes the key after the lookup read its row, so
 	// the transaction's compare-and-set fails.
 	err = s.db.Write(func(tx *gorm.DB) error {
-		return db.UsePreAuthKey(tx, &types.PreAuthKey{ID: pak.ID})
+		return db.UsePreAuthKey(tx, pak.Clone())
 	})
 	require.NoError(t, err)
 

@@ -635,7 +635,7 @@ func v1State(t *testing.T, app *Headscale) string {
 	}
 
 	for _, k := range paks {
-		fmt.Fprintf(&b, "pre-auth key %d %s %s %s %v %v %v %v\n", k.ID, ptrValue(k.UserID), ptrValue(k.Expiration), ptrValue(k.Revoked), k.Used, k.Reusable, k.Ephemeral, k.Tags)
+		fmt.Fprintf(&b, "pre-auth key %d %s %s %s %v %v %v %v %q\n", k.ID, ptrValue(k.UserID), ptrValue(k.Expiration), ptrValue(k.Revoked), k.Used, k.Reusable, k.Ephemeral, k.Tags, k.Description)
 	}
 
 	for _, n := range app.state.ListNodes().All() {

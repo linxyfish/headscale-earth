@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/juanfont/headscale/hscontrol/types"
 	"gorm.io/gorm"
@@ -21,6 +23,9 @@ var (
 	// deleted key is treated as a missing record by callers, which the
 	// registration handler maps to a 401 rather than a raw server error.
 	ErrPreAuthKeyNotFound          = fmt.Errorf("auth-key not found: %w", gorm.ErrRecordNotFound)
+	ErrPreAuthKeyConflict          = errors.New("auth-key changed or is no longer usable")
+	ErrPreAuthKeyDescription       = errors.New("auth-key description must be at most 255 characters and contain no NUL")
+	ErrPreAuthKeyExpiration        = errors.New("auth-key expiration must be in the future")
 	ErrPreAuthKeyExpired           = errors.New("auth-key expired")
 	ErrSingleUseAuthKeyHasBeenUsed = errors.New("auth-key has already been used")
 	ErrUserMismatch                = errors.New("user mismatch")
@@ -562,6 +567,77 @@ func (hsdb *HSDatabase) GetPreAuthKeyByID(id uint64) (*types.PreAuthKey, error) 
 	return credentialToPreAuthKey(&cred), nil
 }
 
+// PreAuthKeyEdit is a complete replacement of the settings an admin can
+// change. Ownership, secret, attribution and usage never come from the caller.
+type PreAuthKeyEdit struct {
+	EditVersion string
+	Description string
+	Reusable    bool
+	Ephemeral   bool
+	Tags        []string
+	Expiration  *time.Time
+}
+
+// Follow v1's lowercase convention and the policy tag name syntax.
+var editTagPattern = regexp.MustCompile(`^tag:[a-z][a-z0-9.-]*$`)
+
+// EditPreAuthKey locks the same row as ClaimPreAuthKey before checking the
+// version and lifetime. A no-op UPDATE also takes the write lock on SQLite.
+func (hsdb *HSDatabase) EditPreAuthKey(id uint64, edit PreAuthKeyEdit) error {
+	if utf8.RuneCountInString(edit.Description) > 255 || strings.ContainsRune(edit.Description, '\x00') {
+		return ErrPreAuthKeyDescription
+	}
+
+	tags, err := validateACLTags(edit.Tags)
+	if err != nil {
+		return err
+	}
+
+	for _, tag := range tags {
+		if !editTagPattern.MatchString(tag) {
+			return ErrPreAuthKeyACLTagInvalid
+		}
+	}
+
+	return hsdb.Write(func(tx *gorm.DB) error {
+		key := tx.Model(&types.Credential{}).Where("kind = ? AND id = ?", types.CredentialPreAuthKey, id).Session(&gorm.Session{})
+		res := key.UpdateColumn("used", gorm.Expr("used"))
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return ErrPreAuthKeyNotFound
+		}
+
+		var cred types.Credential
+		if err := key.First(&cred).Error; err != nil {
+			return err
+		}
+
+		current := credentialToPreAuthKey(&cred)
+		now := time.Now()
+		if current.ValidAt(now) != nil || current.View().EditVersion() != edit.EditVersion {
+			return ErrPreAuthKeyConflict
+		}
+		if current.UserID == nil && len(tags) == 0 {
+			return ErrPreAuthKeyNotTaggedOrOwned
+		}
+		if edit.Expiration != nil && !edit.Expiration.After(now) {
+			return ErrPreAuthKeyExpiration
+		}
+
+		// Select includes false, empty and NULL values, and uses the Tags
+		// serializer. No node or key association is written.
+		return key.Select("Description", "Reusable", "Ephemeral", "Tags", "Expiration").Updates(&types.Credential{
+			Description: edit.Description,
+			Reusable:    edit.Reusable,
+			Ephemeral:   edit.Ephemeral,
+			Tags:        tags,
+			Expiration:  edit.Expiration,
+		}).Error
+	})
+}
+
 // DestroyPreAuthKey destroys a preauthkey. Returns error if the [types.PreAuthKey]
 // does not exist. Referenced ephemeral keys are revoked instead, so their
 // nodes keep the key they joined with. Other keys are removed along with their
@@ -676,7 +752,8 @@ func ClaimPreAuthKey(tx *gorm.DB, k *types.PreAuthKey, consume bool) error {
 	// in SQL: SQLite compares stored times as text, in whatever zone wrote them.
 	var cred types.Credential
 
-	err := tx.Select("revoked", "expiration", "first_used").First(&cred, "kind = ? AND id = ?", types.CredentialPreAuthKey, k.ID).Error
+	err := tx.Select("id", "user_id", "description", "reusable", "ephemeral", "preapproved", "tags", "revoked", "expiration", "first_used").
+		First(&cred, "kind = ? AND id = ?", types.CredentialPreAuthKey, k.ID).Error
 
 	switch {
 	case errors.Is(err, gorm.ErrRecordNotFound):
@@ -689,6 +766,10 @@ func ClaimPreAuthKey(tx *gorm.DB, k *types.PreAuthKey, consume bool) error {
 		return types.PAKError("authkey expired")
 	case res.RowsAffected == 0:
 		return types.PAKError("authkey already used")
+	case credentialToPreAuthKey(&cred).View().EditVersion() != k.View().EditVersion():
+		// The registration already chose ownership, tags and whether to
+		// consume the key. Roll it back if that snapshot has gone stale.
+		return types.PAKError("authkey changed")
 	}
 
 	if consume {

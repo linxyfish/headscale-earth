@@ -1,6 +1,9 @@
 package types
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"strconv"
 	"time"
 
@@ -100,6 +103,29 @@ type PreAuthKeyNew struct {
 	// CreatedBy is the user the key records as its maker, as the write read
 	// it; nil when it records none.
 	CreatedBy *User
+}
+
+// EditVersion identifies a key's configuration. Exclude the secret, its hash
+// (which authentication may upgrade), and use records. In particular, a
+// reusable key's first registration does not invalidate an edit. ValidAt
+// checks the lifetime and consumption separately under the database lock.
+func (v PreAuthKeyView) EditVersion() string {
+	if !v.Valid() {
+		return ""
+	}
+
+	var expiry string
+	if t, ok := v.Expiration().GetOk(); ok {
+		expiry = t.UTC().Format(time.RFC3339Nano)
+	}
+
+	// Quote each string (including each tag) to keep the fields unambiguous.
+	h := sha256.New()
+	uid, owned := v.UserID().GetOk()
+	fmt.Fprintf(h, "%d %t %d %t %t %t %q %q %q", v.ID(), owned, uid,
+		v.Reusable(), v.Ephemeral(), v.Preapproved(), expiry, v.Description(), v.Tags().AsSlice())
+
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // Validate checks if a pre auth key can be used.

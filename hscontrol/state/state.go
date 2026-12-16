@@ -3133,6 +3133,21 @@ func (s *State) CreatePreAuthKey(userID *types.UserID, reusable bool, ephemeral 
 	return s.db.CreatePreAuthKey(userID, reusable, ephemeral, expiration, aclTags)
 }
 
+// EditPreAuthKey changes the key for subsequent registrations. Existing
+// nodes keep their own tags, ownership and ephemeral flag.
+func (s *State) EditPreAuthKey(id uint64, edit hsdb.PreAuthKeyEdit) error {
+	// Hold the registration policy check through the write, as with key
+	// creation. Without a policy, only the tag syntax applies.
+	s.policyMu.RLock()
+	defer s.policyMu.RUnlock()
+
+	if tag, undefined := s.polMan.UndefinedTag(edit.Tags); undefined {
+		return &TagsNotPermittedError{Tags: []string{tag}}
+	}
+
+	return s.db.EditPreAuthKey(id, edit)
+}
+
 // CreateAuthKeyIf makes the key k describes when check passes, and returns
 // it as stored and once with its secret. See [underPolicy].
 func (s *State) CreateAuthKeyIf(k hsdb.NewPreAuthKey, check func(TagPolicy) error) (*types.PreAuthKey, *types.PreAuthKeyNew, error) {

@@ -500,6 +500,108 @@ func TestUsePreAuthKeyAtomicCAS(t *testing.T) {
 	assert.Equal(t, "authkey already used", pakErr.Error())
 }
 
+func TestEditPreAuthKey(t *testing.T) {
+	test := func(t *testing.T, db *HSDatabase) {
+		t.Helper()
+		user, err := db.CreateUser(types.User{Name: "edit-key"})
+		require.NoError(t, err)
+		makeKey := func(reusable bool, expiry *time.Time) *types.PreAuthKey {
+			t.Helper()
+			made, err := db.CreatePreAuthKey(user.TypedID(), reusable, false, expiry, nil)
+			require.NoError(t, err)
+			k, err := db.GetPreAuthKey(made.Key)
+			require.NoError(t, err)
+			return k
+		}
+		claim := func(k *types.PreAuthKey) error {
+			return db.Write(func(tx *gorm.DB) error { return ClaimPreAuthKey(tx, k, !k.Reusable) })
+		}
+
+		t.Run("ended keys stay ended even with the current version", func(t *testing.T) {
+			expired := makeKey(true, new(time.Now().Add(-time.Hour)))
+			revoked := makeKey(true, nil)
+			require.NoError(t, db.RevokePreAuthKey(revoked.ID))
+			spent := makeKey(false, nil)
+			require.NoError(t, claim(spent))
+			for _, k := range []*types.PreAuthKey{expired, revoked, spent} {
+				before, err := db.GetPreAuthKeyByID(k.ID)
+				require.NoError(t, err)
+				err = db.EditPreAuthKey(k.ID, PreAuthKeyEdit{EditVersion: before.View().EditVersion(), Reusable: true, Description: "reopen"})
+				require.ErrorIs(t, err, ErrPreAuthKeyConflict)
+				after, err := db.GetPreAuthKeyByID(k.ID)
+				require.NoError(t, err)
+				require.Equal(t, before, after)
+			}
+		})
+
+		t.Run("secret and usage are not version inputs", func(t *testing.T) {
+			k := makeKey(true, nil)
+			version := k.View().EditVersion()
+			require.NoError(t, claim(k))
+			changed := k.Clone()
+			changed.Hash = []byte("different hash")
+			changed.Prefix = "another prefix"
+			require.Equal(t, version, changed.View().EditVersion())
+			require.NoError(t, db.EditPreAuthKey(k.ID, PreAuthKeyEdit{EditVersion: version, Reusable: true, Description: "updated"}))
+			after, err := db.GetPreAuthKeyByID(k.ID)
+			require.NoError(t, err)
+			require.Equal(t, k.FirstUsed, after.FirstUsed)
+			require.Equal(t, k.Hash, after.Hash)
+		})
+
+		t.Run("two editors one version", func(t *testing.T) {
+			k := makeKey(true, nil)
+			start := make(chan struct{})
+			results := make(chan error, 2)
+			for _, desc := range []string{"one", "two"} {
+				go func() {
+					<-start
+					results <- db.EditPreAuthKey(k.ID, PreAuthKeyEdit{EditVersion: k.View().EditVersion(), Description: desc})
+				}()
+			}
+			close(start)
+			errs := []error{<-results, <-results}
+			require.ElementsMatch(t, []error{nil, ErrPreAuthKeyConflict}, errs)
+		})
+
+		// Stop a registration between its initial lookup and its transactional
+		// claim. Exercise each field independently, including both directions
+		// of a change to how the claim consumes the key.
+		for _, tc := range []struct {
+			name     string
+			reusable bool
+			edit     PreAuthKeyEdit
+		}{
+			{"tags", true, PreAuthKeyEdit{Reusable: true, Tags: []string{"tag:ci"}}},
+			{"single to reusable", false, PreAuthKeyEdit{Reusable: true}},
+			{"reusable to single", true, PreAuthKeyEdit{}},
+			{"ephemeral", false, PreAuthKeyEdit{Ephemeral: true}},
+			{"expiration", true, PreAuthKeyEdit{Reusable: true, Expiration: new(time.Now().Add(time.Hour))}},
+			{"description", false, PreAuthKeyEdit{Description: "new"}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				stale := makeKey(tc.reusable, nil)
+				tc.edit.EditVersion = stale.View().EditVersion()
+				require.NoError(t, db.EditPreAuthKey(stale.ID, tc.edit))
+				require.ErrorIs(t, claim(stale), types.PAKError("authkey changed"))
+				fresh, err := db.GetPreAuthKeyByID(stale.ID)
+				require.NoError(t, err)
+				require.False(t, fresh.Used)
+				require.Nil(t, fresh.FirstUsed)
+				require.NoError(t, claim(fresh))
+				require.Equal(t, !tc.edit.Reusable, fresh.Used)
+			})
+		}
+	}
+
+	t.Run("sqlite", func(t *testing.T) {
+		db, err := newSQLiteTestDB(t)
+		require.NoError(t, err)
+		test(t, db)
+	})
+	t.Run("postgres", func(t *testing.T) { test(t, newPostgresTestDB(t)) })
+}
+
 // TestClaimPreAuthKeyAfterRevoke: a registration read and checked its key,
 // then the key was revoked or expired. The claim in the registration's
 // transaction refuses it, so an end that answered holds for every key.
