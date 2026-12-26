@@ -2746,6 +2746,20 @@ func (s *State) NodeCanHaveTag(node types.NodeView, tag string) bool {
 	return s.polMan.NodeCanHaveTag(node, tag)
 }
 
+// NodeIsRelayTarget reports whether the current policy authorises peers to use
+// node as a Peer Relay and the node is not disabled via disable-relay-server.
+func (s *State) NodeIsRelayTarget(node types.NodeView) bool {
+	if s.polMan == nil || !node.Valid() {
+		return false
+	}
+
+	if _, disabled := s.polMan.NodeCapMap(node.ID())[tailcfg.NodeAttrDisableRelayServer]; disabled {
+		return false
+	}
+
+	return s.polMan.NodeIsRelayTarget(node)
+}
+
 // SetPolicy writes pol as [State.UpdatePolicy] does, and reports whether
 // the policy in force changed; the caller sends the nodes no change.
 func (s *State) SetPolicy(pol []byte) (bool, error) {

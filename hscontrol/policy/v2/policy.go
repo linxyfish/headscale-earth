@@ -578,6 +578,19 @@ func (pm *PolicyManager) NodeIsViaTarget(node types.NodeView) bool {
 	return pm.isViaTargetLocked(node)
 }
 
+// NodeIsRelayTarget reports whether a grant authorises peers to use node as a
+// Peer Relay (tailscale.com/cap/relay).
+func (pm *PolicyManager) NodeIsRelayTarget(node types.NodeView) bool {
+	if pm == nil || !node.Valid() {
+		return false
+	}
+
+	pm.mu.RLock()
+	defer pm.mu.RUnlock()
+
+	return pm.relayTargetIPs != nil && node.InIPSet(pm.relayTargetIPs)
+}
+
 func (pm *PolicyManager) isViaTargetLocked(node types.NodeView) bool {
 	for tag := range pm.viaTargetTags {
 		if node.HasTag(string(tag)) {

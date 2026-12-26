@@ -229,3 +229,83 @@ func TestAPIV1DERPLatencyForwarded(t *testing.T) {
 	app.state.DeleteNodeFromStoreForTest(id)
 	require.Empty(t, get())
 }
+
+func TestAPIV1DERPLatencyPeerRelay(t *testing.T) {
+	app := newFastAPIV1Harness(t).app
+	user := app.state.CreateUserForTest("relay-user")
+	relayNode := app.state.CreateRegisteredNodeForTest(user, "relay-node")
+	plainNode := app.state.CreateRegisteredNodeForTest(user, "plain-node")
+	relayNode.User = user
+	plainNode.User = user
+	app.state.PutNodeInStoreForTest(*relayNode)
+	app.state.PutNodeInStoreForTest(*plainNode)
+	require.NoError(t, app.state.UpdatePolicyManagerUsersForTest())
+	require.NoError(t, app.state.UpdatePolicyManagerNodesForTest())
+	ns := &noiseServer{headscale: app, machineKey: relayNode.MachineKey}
+	router := app.HTTPHandler()
+	secret, _, err := app.state.CreateAPIKey(nil)
+	require.NoError(t, err)
+
+	type nodeRow struct {
+		NodeKey             string `json:"nodeKey"`
+		PeerRelay           bool   `json:"peerRelay"`
+		PeerRelayAuthorized bool   `json:"peerRelayAuthorized"`
+	}
+	fetch := func() map[string]nodeRow {
+		t.Helper()
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/derp-latency", nil)
+		req.Header.Set("Authorization", "Bearer "+secret)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code)
+		var body struct {
+			Nodes []nodeRow `json:"nodes"`
+		}
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+		out := make(map[string]nodeRow, len(body.Nodes))
+		for _, n := range body.Nodes {
+			out[n.NodeKey] = n
+		}
+		return out
+	}
+
+	// Initially neither node enables Peer Relay nor has a relay grant.
+	got := fetch()
+	require.False(t, got[relayNode.NodeKey.String()].PeerRelay)
+	require.False(t, got[relayNode.NodeKey.String()].PeerRelayAuthorized)
+
+	// Client enables --relay-server-port -> Hostinfo.PeerRelay becomes true.
+	report := tailcfg.MapRequest{
+		Version:   tailcfg.CurrentCapabilityVersion,
+		NodeKey:   relayNode.NodeKey,
+		DiscoKey:  relayNode.DiscoKey,
+		OmitPeers: true,
+		Hostinfo:  &tailcfg.Hostinfo{Hostname: relayNode.Hostname, PeerRelay: true},
+	}
+	require.Equal(t, http.StatusOK, pollMapRequest(t, ns, "", report).Code)
+	got = fetch()
+	require.True(t, got[relayNode.NodeKey.String()].PeerRelay)
+	require.False(t, got[relayNode.NodeKey.String()].PeerRelayAuthorized)
+	require.False(t, got[plainNode.NodeKey.String()].PeerRelay)
+
+	// Grant tailscale.com/cap/relay to relay-user@ -> both nodes are authorized targets,
+	// while only relayNode reports PeerRelay: true.
+	_, err = app.state.SetPolicy([]byte(`{"grants":[{"src":["*"],"dst":["relay-user@"],"app":{"tailscale.com/cap/relay":[{}]}}]}`))
+	require.NoError(t, err)
+	got = fetch()
+	require.True(t, got[relayNode.NodeKey.String()].PeerRelay)
+	require.True(t, got[relayNode.NodeKey.String()].PeerRelayAuthorized)
+	require.False(t, got[plainNode.NodeKey.String()].PeerRelay)
+	require.True(t, got[plainNode.NodeKey.String()].PeerRelayAuthorized)
+
+	// disable-relay-server nodeAttr suppresses authorization on the target node.
+	_, err = app.state.SetPolicy([]byte(`{
+		"grants":[{"src":["*"],"dst":["relay-user@"],"app":{"tailscale.com/cap/relay":[{}]}}],
+		"nodeAttrs":[{"target":["` + relayNode.IPv4.String() + `"],"attr":["disable-relay-server"]}]
+	}`))
+	require.NoError(t, err)
+	got = fetch()
+	require.True(t, got[relayNode.NodeKey.String()].PeerRelay)
+	require.False(t, got[relayNode.NodeKey.String()].PeerRelayAuthorized)
+	require.True(t, got[plainNode.NodeKey.String()].PeerRelayAuthorized)
+}

@@ -87,6 +87,10 @@ type PolicyManager interface {
 	// NodeIsViaTarget reports whether a grant steers traffic through the node.
 	NodeIsViaTarget(node types.NodeView) bool
 
+	// NodeIsRelayTarget reports whether a grant authorises peers to use the
+	// node as a Peer Relay (tailscale.com/cap/relay).
+	NodeIsRelayTarget(node types.NodeView) bool
+
 	// ViaRoutesForPeer computes via grant effects for a viewer-peer pair.
 	// It returns which routes should be included (peer is via-designated for viewer)
 	// and excluded (steered to a different peer). When no via grants apply,

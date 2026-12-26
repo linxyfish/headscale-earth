@@ -38,12 +38,14 @@ func reportedBool(b opt.Bool) *bool {
 }
 
 type derpLatencyNode struct {
-	NetInfo    *connectivity        `json:"netInfo,omitempty"`
-	Location   *mapLocation         `json:"location,omitempty"`
-	NodeKey    string               `json:"nodeKey"`
-	HomeDERP   tailcfg.DERPRegionID `json:"homeDerp"`
-	Latency    map[string]float64   `json:"latency,omitempty" doc:"Round-trip time in seconds by region and address family, e.g. 1-v4."`
-	ReceivedAt *time.Time           `json:"receivedAt,omitempty" doc:"Server receipt time of the last nonempty report."`
+	NetInfo             *connectivity        `json:"netInfo,omitempty"`
+	Location            *mapLocation         `json:"location,omitempty"`
+	NodeKey             string               `json:"nodeKey"`
+	HomeDERP            tailcfg.DERPRegionID `json:"homeDerp"`
+	PeerRelay           bool                 `json:"peerRelay,omitempty"`
+	PeerRelayAuthorized bool                 `json:"peerRelayAuthorized,omitempty"`
+	Latency             map[string]float64   `json:"latency,omitempty" doc:"Round-trip time in seconds by region and address family, e.g. 1-v4."`
+	ReceivedAt          *time.Time           `json:"receivedAt,omitempty" doc:"Server receipt time of the last nonempty report."`
 }
 
 type derpLatencyRegion struct {
@@ -102,19 +104,26 @@ func registerDERPLatency(api huma.API, b Backend) {
 		nodes := snap.ListNodes()
 		out.Body.Nodes = make([]derpLatencyNode, 0, nodes.Len())
 		for _, node := range nodes.All() {
-			entry := derpLatencyNode{NodeKey: node.NodeKey().String(), Location: geo.device(node.Hostinfo(), node.Endpoints())}
-			if hi := node.Hostinfo(); hi.Valid() && hi.NetInfo().Valid() {
-				ni := hi.NetInfo()
-				entry.NetInfo = &connectivity{
-					MappingVariesByDestIP: reportedBool(ni.MappingVariesByDestIP()),
-					WorkingIPv6:           reportedBool(ni.WorkingIPv6()),
-					WorkingUDP:            reportedBool(ni.WorkingUDP()),
-					UPnP:                  reportedBool(ni.UPnP()),
-					PCP:                   reportedBool(ni.PCP()),
-					PMP:                   reportedBool(ni.PMP()),
-				}
-				if home := ni.PreferredDERP(); home.IsValid() {
-					entry.HomeDERP = home
+			entry := derpLatencyNode{
+				NodeKey:             node.NodeKey().String(),
+				Location:            geo.device(node.Hostinfo(), node.Endpoints()),
+				PeerRelayAuthorized: b.State.NodeIsRelayTarget(node),
+			}
+			if hi := node.Hostinfo(); hi.Valid() {
+				entry.PeerRelay = hi.PeerRelay()
+				if hi.NetInfo().Valid() {
+					ni := hi.NetInfo()
+					entry.NetInfo = &connectivity{
+						MappingVariesByDestIP: reportedBool(ni.MappingVariesByDestIP()),
+						WorkingIPv6:           reportedBool(ni.WorkingIPv6()),
+						WorkingUDP:            reportedBool(ni.WorkingUDP()),
+						UPnP:                  reportedBool(ni.UPnP()),
+						PCP:                   reportedBool(ni.PCP()),
+						PMP:                   reportedBool(ni.PMP()),
+					}
+					if home := ni.PreferredDERP(); home.IsValid() {
+						entry.HomeDERP = home
+					}
 				}
 			}
 			if samples, received := b.State.DERPLatency(node); len(samples) != 0 {
