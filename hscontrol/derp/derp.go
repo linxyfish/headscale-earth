@@ -38,6 +38,19 @@ var (
 	ErrNodeRegionID   = errors.New("doesn't match its region")
 )
 
+// CanPrefer reports whether a region can be selected as a client's home DERP.
+func CanPrefer(region tailcfg.DERPRegionView) bool {
+	if !region.Valid() || region.NoMeasureNoHome() {
+		return false
+	}
+	for _, node := range region.Nodes().All() {
+		if node.Valid() && !node.STUNOnly() {
+			return true
+		}
+	}
+	return false
+}
+
 // ValidateRegion returns what is wrong with region, stored under id in a DERP
 // map. Clients look regions up by key and attribute a node's latency to its
 // RegionID, so every map must pass, whatever its source. The wording is

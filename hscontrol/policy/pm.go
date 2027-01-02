@@ -33,8 +33,8 @@ type PolicyManager interface {
 	InstallPolicy(p *policyv2.PreparedPolicy) (bool, error)
 	// RestorePolicy puts back what PolicyInForce returned, unchecked.
 	RestorePolicy(p *policyv2.PreparedPolicy) (bool, error)
-	// DERPMap returns the policy's derpMap, nil without one.
-	DERPMap() *tailcfg.DERPMap
+	// DERPPolicy returns all DERP settings from one policy revision.
+	DERPPolicy() policyv2.DERPPolicy
 	// SetUsers replaces the user list. policyChanged reports whether clients
 	// need a policy refresh; peerMapChanged reports whether user-derived peer
 	// adjacency may have changed. Both are false when the list is unchanged.

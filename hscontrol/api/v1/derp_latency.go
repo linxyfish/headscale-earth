@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/juanfont/headscale/hscontrol/derp"
 	"tailscale.com/tailcfg"
 	"tailscale.com/types/opt"
 )
@@ -57,6 +58,7 @@ type derpLatencyRegion struct {
 	Longitude float64              `json:"longitude"`
 	Servers   int                  `json:"servers"`
 	NoMeasure bool                 `json:"noMeasure"`
+	CanPrefer bool                 `json:"canPrefer"`
 }
 
 type derpForward struct {
@@ -70,10 +72,11 @@ type derpForward struct {
 type derpLatencyOutput struct {
 	CacheControl string `header:"Cache-Control"`
 	Body         struct {
-		PeerPing  bool                `json:"peerPing"`
-		Forwarded *[]derpForward      `json:"forwarded,omitempty" nullable:"false" doc:"Encrypted WireGuard data bytes written by the embedded DERP server per direction in the last minute."`
-		Nodes     []derpLatencyNode   `json:"nodes" nullable:"false"`
-		Regions   []derpLatencyRegion `json:"regions" nullable:"false"`
+		SupportsDERPPreferences bool                `json:"supportsDerpPreferences,omitempty"`
+		PeerPing                bool                `json:"peerPing"`
+		Forwarded               *[]derpForward      `json:"forwarded,omitempty" nullable:"false" doc:"Encrypted WireGuard data bytes written by the embedded DERP server per direction in the last minute."`
+		Nodes                   []derpLatencyNode   `json:"nodes" nullable:"false"`
+		Regions                 []derpLatencyRegion `json:"regions" nullable:"false"`
 	}
 }
 
@@ -88,6 +91,7 @@ func registerDERPLatency(api huma.API, b Backend) {
 	}, func(ctx context.Context, _ *struct{}) (*derpLatencyOutput, error) {
 		out := &derpLatencyOutput{CacheControl: "no-store"}
 		out.Body.PeerPing = true
+		out.Body.SupportsDERPPreferences = true
 		geo := globeLocator()
 		snap := b.State.NodeSnapshot()
 		if b.Cfg != nil && b.Cfg.DERP.Server.Enabled {
@@ -145,6 +149,7 @@ func registerDERPLatency(api huma.API, b Backend) {
 					ID: id, Code: region.RegionCode(), Name: region.RegionName(),
 					Latitude: region.Latitude(), Longitude: region.Longitude(), Location: geo.relay(dnsCtx, region),
 					Servers: region.Nodes().Len(), NoMeasure: region.NoMeasureNoHome(),
+					CanPrefer: derp.CanPrefer(region),
 				})
 			}
 			slices.SortFunc(out.Body.Regions, func(a, b derpLatencyRegion) int { return cmp.Compare(a.ID, b.ID) })

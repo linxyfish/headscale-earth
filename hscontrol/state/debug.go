@@ -121,7 +121,7 @@ func (s *State) DebugNodeStore() string {
 
 // DebugDERPMap returns debug information about the DERP map configuration.
 func (s *State) DebugDERPMap() string {
-	derpMap := s.derpMap.Load()
+	derpMap := s.derpMap.Load().globalMap()
 	if derpMap == nil {
 		return "DERP Map: not configured\n"
 	}
@@ -321,7 +321,7 @@ func (s *State) DebugOverviewJSON() DebugOverviewInfo {
 		info.Policy.Path = s.cfg.Policy.Path
 	}
 
-	derpMap := s.derpMap.Load()
+	derpMap := s.derpMap.Load().globalMap()
 	if derpMap != nil {
 		info.DERP.Configured = true
 		info.DERP.Regions = len(derpMap.Regions)
@@ -338,7 +338,7 @@ func (s *State) DebugOverviewJSON() DebugOverviewInfo {
 
 // DebugDERPJSON returns structured debug information about the DERP map configuration.
 func (s *State) DebugDERPJSON() DebugDERPInfo {
-	derpMap := s.derpMap.Load()
+	derpMap := s.derpMap.Load().globalMap()
 
 	info := DebugDERPInfo{
 		Configured: derpMap != nil,

@@ -561,6 +561,8 @@ func TestExplainPlacesDuplicateKeys(t *testing.T) {
 		"autoApprovers/routes":           {`{"autoApprovers":{"routes":{%s}}}`, "", `[]`},
 		"derpMap/HomeParams/RegionScore": {`{"derpMap":{"HomeParams":{"RegionScore":{%s}}}}`, "", `1`},
 		"derpMap/Regions":                {`{"derpMap":{"Regions":{%s}}}`, "", `null`},
+		"derpNodePreferences":            {`{"derpNodePreferences":{%s}}`, "", `901`},
+		"derpRegionScores":               {`{"derpRegionScores":{%s}}`, "", `0.5`},
 	}
 
 	// Pairs of keys: the same twice, awkward ones among them, letters that

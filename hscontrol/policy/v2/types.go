@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"iter"
 	"maps"
+	"math"
 	"net/netip"
 	"regexp"
 	"slices"
@@ -2187,6 +2188,10 @@ type Policy struct {
 	// policy's derpMap does; see [validateDERPMap].
 	DERPMap *tailcfg.DERPMap `json:"derpMap,omitempty"`
 
+	// Headscale extensions. Keep derpMap.HomeParams ignored for SaaS compatibility.
+	DERPNodePreferences map[types.NodeID]tailcfg.DERPRegionID `json:"derpNodePreferences,omitempty"`
+	DERPRegionScores    map[tailcfg.DERPRegionID]float64      `json:"derpRegionScores,omitempty"`
+
 	// nodesByTag is set only on the copy [Policy.withNodesByTag] makes for
 	// one compile, and indexes the nodes that compile resolves against.
 	nodesByTag map[string][]types.NodeView
@@ -3149,6 +3154,19 @@ func (p *Policy) validate() error {
 	}
 
 	errs = append(errs, validateDERPMap(p.DERPMap)...)
+	// A region may come from a file or URL and temporarily disappear. Only
+	// validate the identifiers here and resolve them against the live map.
+	for _, node := range slices.Sorted(maps.Keys(p.DERPNodePreferences)) {
+		if node == 0 || !p.DERPNodePreferences[node].IsValid() {
+			errs = append(errs, fmt.Errorf("derpNodePreferences[%d]: invalid node or region ID", node))
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(p.DERPRegionScores)) {
+		score := p.DERPRegionScores[id]
+		if !id.IsValid() || score <= 0 || math.IsInf(score, 0) || math.IsNaN(score) {
+			errs = append(errs, fmt.Errorf("derpRegionScores[%d]: expected a valid region ID and a finite positive score", id))
+		}
+	}
 
 	if err := validateTests(p, p.Tests); err != nil { //nolint:noinlineerr
 		errs = append(errs, err)

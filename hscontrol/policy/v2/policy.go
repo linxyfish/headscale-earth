@@ -972,21 +972,27 @@ func warnMalformedNextDNSAttrs(pol *Policy) {
 		Msg("nextdns attrs have no effect: a profile must match [A-Za-z0-9._-]{1,64}")
 }
 
-// DERPMap returns the policy's derpMap, nil without one. Callers must not
-// modify it.
-func (pm *PolicyManager) DERPMap() *tailcfg.DERPMap {
+// DERPPolicy is a read-only snapshot of the policy's DERP settings.
+type DERPPolicy struct {
+	Map         *tailcfg.DERPMap
+	Scores      map[tailcfg.DERPRegionID]float64
+	Preferences map[types.NodeID]tailcfg.DERPRegionID
+}
+
+// DERPPolicy returns all three fields from the same policy revision.
+func (pm *PolicyManager) DERPPolicy() DERPPolicy {
 	if pm == nil {
-		return nil
+		return DERPPolicy{}
 	}
 
 	pm.mu.RLock()
 	defer pm.mu.RUnlock()
 
 	if pm.pol == nil {
-		return nil
+		return DERPPolicy{}
 	}
 
-	return pm.pol.DERPMap
+	return DERPPolicy{Map: pm.pol.DERPMap, Scores: pm.pol.DERPRegionScores, Preferences: pm.pol.DERPNodePreferences}
 }
 
 // Filter returns the current filter rules for the entire tailnet and the associated matchers.

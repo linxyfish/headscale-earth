@@ -28,7 +28,6 @@ import (
 	"github.com/hashicorp/golang-lru/v2/expirable"
 	"github.com/juanfont/headscale/hscontrol/config"
 	hsdb "github.com/juanfont/headscale/hscontrol/db"
-	"github.com/juanfont/headscale/hscontrol/derp"
 	"github.com/juanfont/headscale/hscontrol/policy"
 	"github.com/juanfont/headscale/hscontrol/policy/matcher"
 	policyv2 "github.com/juanfont/headscale/hscontrol/policy/v2"
@@ -238,9 +237,8 @@ type State struct {
 	db *hsdb.HSDatabase
 	// ipAlloc manages IP address allocation for nodes
 	ipAlloc *hsdb.IPAllocator
-	// derpMap is configDERPMap with the policy's derpMap applied: the DERP
-	// map every node gets. derpMu orders its writers.
-	derpMap       atomic.Pointer[tailcfg.DERPMap]
+	// Publish the merged map and preferences together. derpMu orders writers.
+	derpMap       atomic.Pointer[derpSnapshot]
 	derpMu        sync.Mutex
 	configDERPMap *tailcfg.DERPMap
 	derpLatency   derpLatencyCache
@@ -741,53 +739,51 @@ func (s *State) Close() error {
 	return nil
 }
 
-// SetDERPMap sets the DERP map built from the configuration; nodes get it
-// with the policy's derpMap applied.
+// SetDERPMap sets the DERP map built from the configuration.
 func (s *State) SetDERPMap(dm *tailcfg.DERPMap) {
+	s.policyMu.RLock()
+	defer s.policyMu.RUnlock()
 	s.derpMu.Lock()
 	defer s.derpMu.Unlock()
 
 	s.configDERPMap = dm
-	s.derpMap.Store(derp.ApplyPolicy(dm, s.polMan.DERPMap()))
+	s.derpMap.Store(s.mergeDERPMap(dm))
 }
 
 // RefreshDERPMap installs a periodic refresh only if the merged map still
-// has a region. As at startup, a policy may supply the only regions. Keep
-// the new base even when the policy currently masks all of its changes.
+// has a region. Keep the new base even when the policy masks its changes.
 func (s *State) RefreshDERPMap(dm *tailcfg.DERPMap) (bool, error) {
+	// Do not publish a policy being installed before its database write commits.
+	s.policyMu.RLock()
+	defer s.policyMu.RUnlock()
 	s.derpMu.Lock()
 	defer s.derpMu.Unlock()
-	next := derp.ApplyPolicy(dm, s.polMan.DERPMap())
-	if next == nil || len(next.Regions) == 0 {
+	next := s.mergeDERPMap(dm)
+	if next.global == nil || len(next.global.Regions) == 0 {
 		return false, errors.New("refusing an empty DERP map refresh")
 	}
 	s.configDERPMap = dm
-	if reflect.DeepEqual(next, s.derpMap.Load()) {
-		return false, nil
-	}
-	s.derpMap.Store(next)
-	return true, nil
+	return s.publishDERPMap(next), nil
 }
 
-// applyPolicyDERPMap applies the current policy's derpMap to the configured
-// DERP map again and reports whether the map nodes get changed.
+// applyPolicyDERPMap runs under policyMu after a policy write or reload.
 func (s *State) applyPolicyDERPMap() bool {
 	s.derpMu.Lock()
 	defer s.derpMu.Unlock()
+	return s.publishDERPMap(s.mergeDERPMap(s.configDERPMap))
+}
 
-	next := derp.ApplyPolicy(s.configDERPMap, s.polMan.DERPMap())
+func (s *State) publishDERPMap(next *derpSnapshot) bool {
 	if reflect.DeepEqual(next, s.derpMap.Load()) {
 		return false
 	}
-
 	s.derpMap.Store(next)
-
 	return true
 }
 
-// DERPMap returns the current DERP relay configuration for peer-to-peer connectivity.
+// DERPMap returns the merged relay configuration without device preferences.
 func (s *State) DERPMap() tailcfg.DERPMapView {
-	return s.derpMap.Load().View()
+	return s.derpMap.Load().globalMap().View()
 }
 
 // CreateUser creates a new user and updates the policy manager.

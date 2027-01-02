@@ -27,6 +27,9 @@ func TestAPIV1DERPLatency(t *testing.T) {
 	app.state.SetDERPMap(&tailcfg.DERPMap{Regions: map[tailcfg.DERPRegionID]*tailcfg.DERPRegion{
 		1: {RegionID: 1, RegionCode: "one", RegionName: "First", Nodes: []*tailcfg.DERPNode{{HostName: "private.example"}}},
 		2: {RegionID: 2, RegionCode: "two", RegionName: "Second"},
+		3: {RegionID: 3, Nodes: []*tailcfg.DERPNode{{STUNOnly: true}}},
+		4: {RegionID: 4, NoMeasureNoHome: true, Nodes: []*tailcfg.DERPNode{{}}},
+		5: {RegionID: 5, Nodes: []*tailcfg.DERPNode{{STUNOnly: true}, {}}},
 	}})
 	node := putTestNodeInStore(t, app, app.state.CreateUserForTest("latency-user"), "latency-node")
 	ns := &noiseServer{headscale: app, machineKey: node.MachineKey}
@@ -76,18 +79,24 @@ func TestAPIV1DERPLatency(t *testing.T) {
 	require.Equal(t, "no-store", resp.Header().Get("Cache-Control"))
 	require.NotContains(t, resp.Body.String(), "private.example")
 	var body struct {
-		PeerPing bool
-		Nodes    []struct {
+		SupportsDERPPreferences bool `json:"supportsDerpPreferences"`
+		PeerPing                bool
+		Nodes                   []struct {
 			NetInfo    map[string]bool
 			NodeKey    string
 			HomeDERP   int
 			Latency    map[string]float64
 			ReceivedAt time.Time
 		}
-		Regions []struct{ ID, Servers int }
+		Regions []struct {
+			ID, Servers int
+			NoMeasure   bool
+			CanPrefer   *bool `json:"canPrefer"`
+		}
 	}
 	require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &body))
 	require.True(t, body.PeerPing)
+	require.True(t, body.SupportsDERPPreferences)
 	require.Len(t, body.Nodes, 1)
 	row := body.Nodes[0]
 	require.Equal(t, node.NodeKey.String(), row.NodeKey)
@@ -106,7 +115,12 @@ func TestAPIV1DERPLatency(t *testing.T) {
 	require.NoError(t, json.Unmarshal(get(secret).Body.Bytes(), &body))
 	require.Len(t, body.Nodes, 1)
 	require.Equal(t, map[string]bool{"WorkingUDP": false}, body.Nodes[0].NetInfo)
-	require.Len(t, body.Regions, 2)
+	require.Len(t, body.Regions, 5)
+	for i, want := range []bool{true, false, false, false, true} {
+		require.NotNil(t, body.Regions[i].CanPrefer)
+		require.Equal(t, want, *body.Regions[i].CanPrefer)
+		require.Equal(t, i == 3, body.Regions[i].NoMeasure)
+	}
 	require.Equal(t, 1, body.Regions[0].ID)
 	require.Equal(t, 1, body.Regions[0].Servers)
 }

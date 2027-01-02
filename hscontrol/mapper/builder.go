@@ -139,7 +139,7 @@ func (b *MapResponseBuilder) WithDebugType(t debugType) *MapResponseBuilder {
 
 // WithDERPMap adds the DERP map to the response.
 func (b *MapResponseBuilder) WithDERPMap() *MapResponseBuilder {
-	b.resp.DERPMap = b.mapper.state.DERPMap().AsStruct()
+	b.resp.DERPMap = b.mapper.state.DERPMapForNode(b.nodeID)
 	return b
 }
 
